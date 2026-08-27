@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Service Kamera Bogor - Web Admin</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background-color: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; padding: 16px; min-height: 100vh; }
+    .card { background: #1e293b; width: 100%; max-width: 750px; padding: 20px; border-radius: 16px; border: 1px solid #334155; margin-bottom: 20px; }
+    .header { text-align: center; border-bottom: 1px solid #334155; padding-bottom: 12px; margin-bottom: 16px; }
+    .header h1 { font-size: 20px; color: white; }
+    .header p { font-size: 12px; color: #94a3b8; font-weight: bold; }
+    .input-group { background: #0f172a; padding: 12px; border-radius: 10px; border: 1px solid #334155; margin-bottom: 16px; }
+    label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 6px; }
+    input, select, textarea { width: 100%; padding: 10px; background: #1e293b; border: 1px solid #334155; border-radius: 8px; color: white; font-size: 13px; outline: none; margin-bottom: 10px; }
+    input:focus, select:focus, textarea:focus { border-color: #3b82f6; }
+    .btn { padding: 8px 14px; border-radius: 8px; border: none; font-size: 12px; font-weight: bold; cursor: pointer; color: white; }
+    .btn-blue { background: #2563eb; width: 100%; padding: 12px; font-size: 14px; }
+    .btn-green { background: #16a34a; }
+    .btn-spk { background: #0284c7; }
+    .spk-item { background: #1e293b; border: 1px solid #334155; padding: 14px; border-radius: 12px; margin-bottom: 10px; }
+    .spk-header { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .spk-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; border-top: 1px solid #334155; padding-top: 10px; }
+    .hidden { display: none !important; }
+    @media print {
+      body * { visibility: hidden; }
+      #printableArea, #printableArea * { visibility: visible; }
+      #printableArea { position: absolute; left: 0; top: 0; width: 100%; font-size: 10pt; color: #000 !important; background: #fff !important; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="card no-print">
+    <div class="header">
+      <h1>📷 Service Kamera Bogor</h1>
+      <p>WEB ADMIN</p>
+    </div>
+
+    <!-- Webhook URL Otomatis -->
+    <div class="input-group">
+      <label style="color: #4ade80;">📊 Webhook Google Sheets (Tersambung Otomatis):</label>
+      <div style="display: flex; gap: 8px;">
+        <input type="text" id="sheetUrlInput" readonly style="margin:0; background: #090d16; color: #94a3b8;">
+      </div>
+    </div>
+
+    <!-- Form SPK Baru -->
+    <form onsubmit="createSPK(event)" style="border: 1px solid #334155; padding: 14px; border-radius: 12px; margin-bottom: 20px;">
+      <h3 style="font-size: 14px; color: #60a5fa; margin-bottom: 12px;">➕ Buat SPK Baru</h3>
+      <input type="text" id="inputName" required placeholder="Nama Pelanggan">
+      <input type="tel" id="inputPhone" required placeholder="No. WhatsApp (contoh: 08123456789)">
+      <select id="inputType">
+        <option value="Kamera">Kamera</option>
+        <option value="Lensa">Lensa</option>
+      </select>
+      <input type="text" id="inputModel" required placeholder="Merk & Tipe (misal: Sony A7 III)">
+      <label style="color: #94a3b8;">Target Estimasi Selesai:</label>
+      <input type="datetime-local" id="inputTarget" required>
+      <textarea id="inputIssue" required placeholder="Keluhan / Kelengkapan / Kondisi Unit" rows="2"></textarea>
+      <button type="submit" class="btn btn-blue">Terbitkan SPK & Send WA</button>
+    </form>
+
+    <h3 style="font-size: 14px; margin-bottom: 10px;">📋 Daftar SPK Service</h3>
+    <div id="adminSpkList"></div>
+  </div>
+
+  <div id="printableArea" class="hidden print:block p-4"></div>
+
+  <script>
+    const STATUS_STAGES = ["Diterima", "Diagnosa", "Pengerjaan", "Selesai"];
+    const DEFAULT_SHEET_URL = "https://script.google.com/macros/s/AKfycbzLIDY2PQ35GMJUWCwvhXEcdYp33f33Zpba8TBBuGe2W2UJ6VCbdCysJzkEUPe2fRvM0g/exec";
+
+    let spkData = JSON.parse(localStorage.getItem('spkData')) || [];
+    let counter = parseInt(localStorage.getItem('spkCounter')) || 1;
+
+    function saveData() {
+      localStorage.setItem('spkData', JSON.stringify(spkData));
+      localStorage.setItem('spkCounter', counter.toString());
+    }
+
+    function syncToGoogleSheets(item) {
+      fetch(DEFAULT_SHEET_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(item)
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('sheetUrlInput').value = DEFAULT_SHEET_URL;
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      document.getElementById('inputTarget').value = tomorrow.toISOString().slice(0,16);
+      renderAdminList();
+    });
+
+    function createSPK(e) {
+      e.preventDefault();
+      const now = new Date();
+      const newSpk = {
+        id: `SPK-00${counter++}`,
+        name: document.getElementById('inputName').value,
+        phone: document.getElementById('inputPhone').value,
+        type: document.getElementById('inputType').value,
+        model: document.getElementById('inputModel').value,
+        issue: document.getElementById('inputIssue').value,
+        status: "Diterima",
+        notes: "Unit baru diterima di kasir.",
+        createdAt: now.toLocaleDateString('id-ID') + ', ' + now.toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'}),
+        targetDate: document.getElementById('inputTarget').value,
+        biaya: 0,
+        rincianBiaya: ""
+      };
+
+      spkData.unshift(newSpk);
+      saveData();
+      syncToGoogleSheets(newSpk);
+      e.target.reset();
+      renderAdminList();
+
+      let phone = newSpk.phone.replace(/[^0-9]/g, '');
+      if (phone.startsWith('0')) phone = '62' + phone.slice(1);
+      const trackingUrl = `${window.location.origin}${window.location.pathname.replace('admin.html', 'index.html')}?spk=${newSpk.id}`;
+      const text = `Halo Kak *${newSpk.name}*,\n\nTerima kasih telah servis di *Service Kamera Bogor*.\n\n📋 *No. SPK:* ${newSpk.id}\n📷 *Unit:* ${newSpk.type} - ${newSpk.model}\n⚠️ *Keluhan:* ${newSpk.issue}\n\nLacak progress perbaikan:\n${trackingUrl}`;
+      window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
+    }
+
+    function processPayment(index) {
+      const item = spkData[index];
+      const inputBiaya = prompt(`Konfirmasi Pembayaran SPK ${item.id}\nMasukkan Biaya (Rp):`, item.biaya || "350000");
+      if (inputBiaya !== null) {
+        item.biaya = parseInt(inputBiaya) || 0;
+        item.rincianBiaya = prompt("Rincian Perbaikan / Sparepart:", item.rincianBiaya || "Jasa Service & Kalibrasi") || "";
+        item.status = "Selesai";
+        saveData();
+        syncToGoogleSheets(item);
+        renderAdminList();
+      }
+    }
+
+    function updateStatus(index, newStatus) {
+      const item = spkData[index];
+      item.status = newStatus;
+      if (newStatus === 'Selesai') {
+        processPayment(index);
+      } else {
+        saveData();
+        syncToGoogleSheets(item);
+        renderAdminList();
+      }
+    }
+
+    function renderAdminList() {
+      const container = document.getElementById('adminSpkList');
+      container.innerHTML = '';
+
+      if (spkData.length === 0) {
+        container.innerHTML = '<p style="text-align:center; font-size:12px; color:#64748b; padding:20px;">Belum ada SPK.</p>';
+        return;
+      }
+
+      spkData.forEach((item, index) => {
+        const div = document.createElement('div');
+        div.className = 'spk-item';
+        div.innerHTML = `
+          <div class="spk-header">
+            <div>
+              <strong style="color:#60a5fa; font-size:14px;">${item.id}</strong>
+              <span style="font-size:12px; margin-left:8px;">${item.name} (${item.phone})</span>
+            </div>
+            <span style="font-size:11px; background:#334155; padding:2px 8px; border-radius:4px;">${item.status}</span>
+          </div>
+          <div style="font-size:13px; font-weight:bold;">${item.type}: ${item.model}</div>
+          <div style="font-size:12px; color:#94a3b8;">Kendala: ${item.issue}</div>
+          <div style="font-size:12px; color:#4ade80; font-weight:bold; margin-top:4px;">Biaya: Rp ${Number(item.biaya || 0).toLocaleString('id-ID')}</div>
+
+          <div class="spk-actions">
+            <select onchange="updateStatus(${index}, this.value)" style="flex:1; margin:0;">
+              ${STATUS_STAGES.map(s => `<option value="${s}" ${item.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+            <button onclick="processPayment(${index})" class="btn btn-green">💳 Bayar / Lunas</button>
+          </div>
+        `;
+        container.appendChild(div);
+      });
+    }
+  </script>
+</body>
+</html>
